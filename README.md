@@ -58,14 +58,71 @@ applied; it is not needed at inference, where the placeholder is given in the pr
 
 ## Installation
 
+The code was developed and tested with the environment below (Linux, NVIDIA H20, driver 535,
+CUDA 12.8 PyTorch wheels):
+
+| Package | Version |
+|---|---|
+| Python | 3.10 |
+| PyTorch / torchvision | 2.8.0 / 0.23.0 (cu128) |
+| transformers | 4.51.3 (required) |
+| accelerate | 1.10.1 |
+| DeepSpeed | 0.18.5 |
+| flash-attn | 2.8.3 |
+| liger-kernel (optional, training) | 0.6.5 |
+| qwen-vl-utils | 0.0.11 |
+
+**1. Create the conda environment**
+
 ```bash
 git clone <this repo> && cd IntentLoc
-conda create -n intentloc python=3.10 -y && conda activate intentloc
-pip install -r requirements.txt     # torch 2.8 / transformers 4.51.3 / deepspeed 0.18.5 / flash-attn 2.8.3
+conda create -n intentloc python=3.10 -y
+conda activate intentloc
+```
+
+**2. Install PyTorch (CUDA 12.8 build)**
+
+```bash
+pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu128
+```
+
+For another CUDA version, pick the matching index URL from <https://pytorch.org/get-started/previous-versions/>
+and keep `torch==2.8.0`.
+
+**3. Install FlashAttention-2**
+
+```bash
+pip install flash-attn==2.8.3 --no-build-isolation
+```
+
+If no prebuilt wheel matches your setup, pip compiles it from source, which needs `nvcc` and can take
+a long time; you can instead download a wheel matching your Python / torch / CUDA versions from the
+[flash-attention releases](https://github.com/Dao-AILab/flash-attention/releases). Without
+FlashAttention, pass `attn_implementation="sdpa"` to `load_model` (inference) or
+`--attn_implementation sdpa` to `train.py`.
+
+**4. Install the remaining dependencies and this package**
+
+```bash
+pip install -r requirements.txt
 pip install -e .
 ```
 
-`transformers==4.51.3` is required; the model subclasses `Qwen2_5_VLForConditionalGeneration` from that version.
+`requirements.txt` pins `transformers==4.51.3`; this exact version is required because the model
+subclasses `Qwen2_5_VLForConditionalGeneration` from it. DeepSpeed needs no compiled CUDA ops here
+(training uses the PyTorch AdamW optimizer). `liger-kernel` is optional: it reduces training memory
+and is skipped automatically if missing (or set `INTENTLOC_DISABLE_LIGER=1`).
+
+**5. Check the installation**
+
+```bash
+python -c "import torch, transformers, flash_attn, deepspeed, intentloc; \
+print(torch.__version__, torch.cuda.is_available(), transformers.__version__, flash_attn.__version__, deepspeed.__version__)"
+PYTHONPATH=src python tests/test_intentloc_head.py   # CPU unit tests, a few seconds
+```
+
+Inference only needs PyTorch, transformers, flash-attn (or SDPA) and qwen-vl-utils; DeepSpeed,
+liger-kernel and TensorBoard are only used for training.
 
 ## Inference
 
@@ -115,9 +172,116 @@ versions can shift individual predictions slightly, typically by ±0.3 points ov
 
 ## Training
 
-### Data
+The recipe is two stages: a warm start that trains only the IntentLoc head (VLM frozen), then a joint
+SFT of the whole model with separate learning rates. This section walks through it from an empty
+machine.
 
-All training data uses the [GUI-Actor](https://github.com/microsoft/GUI-Actor) JSON format:
+### Step 0: requirements
+
+- The environment from [Installation](#installation), plus `unzip`.
+- Disk: roughly 300 GB for the full GUI-Actor-Data (its UGround images alone are ~240 GB) and ~40 GB
+  for IntentLoc-Grounding-Data (20 GB download, 20 GB after conversion).
+- GPUs: the released recipe used 8× H20. Fewer GPUs work for a smoke test (`--max_steps`), but keep
+  the global batch size at 64 by adjusting `PER_DEVICE_BATCH_SIZE` / `GRAD_ACCUM`.
+
+### Step 1: download and prepare the data
+
+```bash
+bash scripts/prepare_data.sh            # all steps below, idempotent
+```
+
+The script performs five steps and prints what it does:
+
+1. **Download [GUI-Actor-Data](https://huggingface.co/datasets/cckevinn/GUI-Actor-Data)** into
+   `data/gui_actor/` (1.25M grounding samples from UGround, GUICourse, AMEX, AndroidControl and
+   Wave-UI).
+2. **Extract its image archives.** UGround is one zip split over six files and AMEX over three parts;
+   the script concatenates the parts, then unzips every archive into the layout the data config
+   expects:
+   ```text
+   data/gui_actor/
+     uground_bbox.json  guienv_bbox.json  guiact_bbox.json
+     amex_bbox.json     androidcontrol_bbox.json  wave_ui_bbox.json
+     Uground_images/Uground/images/     guienvs/images/
+     GUIAct/web_imgs/                   amex_images/screenshots/
+     AndroidControl/tfrecord/images/    Wave-UI/images_fixed/
+   ```
+3. **Download [IntentLoc-Grounding-Data](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data)**
+   (78,853 samples, parquet with embedded screenshots) into `data/intentloc_grounding_raw/`.
+4. **Convert it** with [`scripts/to_gui_actor_format.py`](scripts/to_gui_actor_format.py): the
+   screenshots are written out as files and the annotations become GUI-Actor-format JSON.
+   ```text
+   data/intentloc_grounding/
+     images/                            # 78,853 screenshots
+     intentloc_grounding_data.json
+   ```
+5. **Verify the layout** (see Step 2) and print the two environment variables to export.
+
+Useful flags: `--check` (verify only, download nothing), `--skip-download` (reuse what is on disk),
+`--skip-extract`, `--limit=N` (convert only N IntentLoc-Grounding-Data samples for a quick run), and
+`DATA_ROOT=<dir>` to place everything somewhere other than `./data`.
+
+### Step 2: point the training at the data
+
+Either export the two variables printed by the script:
+
+```bash
+export GUI_ACTOR_DATA=$PWD/data/gui_actor
+export INTENTLOC_EXTRA_DATA=$PWD/data/intentloc_grounding
+```
+
+or pass them per command, as in the examples below. `configs/data/gui_actor_data.yaml` (GUI-Actor data
+only, used by stage 1) and `configs/data/gui_actor_data_plus_extra.yaml` (GUI-Actor data ×1 +
+IntentLoc-Grounding-Data ×2, used by stage 2) expand these variables and can be edited freely.
+
+Data configs are YAML mixtures. Each entry supports
+`sampling_strategy: all | first:N | end:N | random:N | random:P%`, and listing the same file twice
+repeats it; that is how the 2× exposure of the additional data is expressed.
+
+### Step 3: check the pipeline before training
+
+A 2-GPU, few-step run on the base model verifies data loading, loss, checkpointing and resume:
+
+```bash
+NUM_GPUS=2 PER_DEVICE_BATCH_SIZE=1 GRAD_ACCUM=4 \
+GUI_ACTOR_DATA=... INTENTLOC_EXTRA_DATA=... \
+OUTPUT_DIR=checkpoints/smoke_stage1 bash scripts/train_stage1_warmup.sh --max_steps 10
+```
+
+The log should show `loss_breakdown/patch_loss` and `loss_breakdown/crosshair_loss` at every logging
+step, and `checkpoints/smoke_stage1` should contain `checkpoint-10`.
+
+### Step 4: stage 1, warm start (VLM frozen)
+
+One epoch over GUI-Actor-Data, only the IntentLoc head and the new token embeddings are trained:
+
+```bash
+GUI_ACTOR_DATA=/path/to/gui_actor \
+BASE_MODEL=Qwen/Qwen2.5-VL-7B-Instruct \
+OUTPUT_DIR=checkpoints/intentloc_gui_7b_stage1 \
+bash scripts/train_stage1_warmup.sh
+```
+
+### Step 5: stage 2, joint SFT
+
+Starts from a stage-1 checkpoint and trains all parameters on the joint mixture:
+
+```bash
+GUI_ACTOR_DATA=/path/to/gui_actor \
+INTENTLOC_EXTRA_DATA=/path/to/intentloc_grounding \
+STAGE1_CKPT=checkpoints/intentloc_gui_7b_stage1/checkpoint-16000 \
+OUTPUT_DIR=checkpoints/intentloc_gui_7b_stage2 \
+bash scripts/train_stage2_sft.sh
+```
+
+Both scripts accept extra `train.py` arguments, e.g. `--max_steps`, `--save_steps`,
+`--intentloc_num_layers`, `--use_crosshair False` (vanilla cross-attention),
+`--use_dual_visual_fusion False` (raw visual features only), `--crosshair_loss_weight`. Training
+resumes automatically from the latest `checkpoint-*` in `OUTPUT_DIR`.
+
+### Data format
+
+Both sources end up in the [GUI-Actor](https://github.com/microsoft/GUI-Actor) JSON format:
 
 ```json
 {
@@ -132,40 +296,7 @@ All training data uses the [GUI-Actor](https://github.com/microsoft/GUI-Actor) J
 ```
 
 Coordinates and boxes are normalized to [0, 1]. Click coordinates are replaced by the placeholder
-tokens and the patches intersecting `bbox_gt` form the target distribution.
-
-1. **GUI-Actor data (1.25M).** Download
-   [cckevinn/GUI-Actor-Data](https://huggingface.co/datasets/cckevinn/GUI-Actor-Data), extract the image
-   archives, and `export GUI_ACTOR_DATA=/path/to/GUI-Actor-Data`. The expected layout is listed in
-   [`configs/data/gui_actor_data.yaml`](configs/data/gui_actor_data.yaml).
-2. **Additional grounding data.** `export INTENTLOC_EXTRA_DATA=/path/to/extra` so that it contains
-   `intentloc_extra_grounding.json` and `images/` (see
-   [`configs/data/gui_actor_data_plus_extra.yaml`](configs/data/gui_actor_data_plus_extra.yaml)).
-
-Data configs are YAML mixtures; environment variables in paths are expanded, and each entry supports
-`sampling_strategy: all | first:N | end:N | random:N | random:P%`. Listing a file twice repeats it.
-
-### Stage 1: warm start (VLM frozen)
-
-```bash
-GUI_ACTOR_DATA=... BASE_MODEL=Qwen/Qwen2.5-VL-7B-Instruct \
-OUTPUT_DIR=checkpoints/intentloc_gui_7b_stage1 bash scripts/train_stage1_warmup.sh
-```
-
-### Stage 2: joint SFT
-
-```bash
-GUI_ACTOR_DATA=... INTENTLOC_EXTRA_DATA=... \
-STAGE1_CKPT=checkpoints/intentloc_gui_7b_stage1/checkpoint-16000 \
-OUTPUT_DIR=checkpoints/intentloc_gui_7b_stage2 bash scripts/train_stage2_sft.sh
-```
-
-Both scripts default to 8 GPUs (`NUM_GPUS`, `PER_DEVICE_BATCH_SIZE`, `GRAD_ACCUM` can be overridden;
-keep the global batch at 64 to match the recipe) and accept extra `train.py` arguments, e.g.
-`--max_steps`. Training resumes automatically from the latest `checkpoint-*` in `OUTPUT_DIR`.
-Useful switches for the paper ablations: `--use_crosshair False` (vanilla cross-attention),
-`--use_dual_visual_fusion False` (raw visual features only), `--crosshair_loss_weight`,
-`--intentloc_num_layers`.
+tokens, and the patches intersecting `bbox_gt` form the target patch distribution.
 
 ## Repository structure
 
@@ -179,7 +310,12 @@ src/intentloc/
 train.py                  training entry point (both stages)
 eval/screenspot_pro.py    ScreenSpot-Pro evaluation
 configs/                  data mixtures and DeepSpeed config
-scripts/                  training / evaluation launchers
+scripts/
+  prepare_data.sh         download GUI-Actor-Data + IntentLoc-Grounding-Data, extract, convert, verify
+  to_gui_actor_format.py  parquet -> images + GUI-Actor-format training JSON
+  train_stage1_warmup.sh  stage-1 launcher
+  train_stage2_sft.sh     stage-2 launcher
+  eval_screenspot_pro.sh  evaluation launcher
 tools/convert_legacy_checkpoint.py   convert pre-release checkpoints to this format
 ```
 
