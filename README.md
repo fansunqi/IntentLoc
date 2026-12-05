@@ -9,6 +9,7 @@ Official implementation of *IntentLoc: Reframing GUI Grounding as Intent-Level O
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB.svg)](https://www.python.org)
 [![PyTorch 2.8](https://img.shields.io/badge/PyTorch-2.8-EE4C2C.svg)](https://pytorch.org)
+[![Model](https://img.shields.io/badge/🤗%20Model-IntentLoc--GUI--7B-blue)](https://huggingface.co/fansunqi/IntentLoc-GUI-7B)
 [![Benchmark](https://img.shields.io/badge/🤗%20Dataset-Atypical--GUI--Bench-yellow)](https://huggingface.co/datasets/fansunqi/Atypical-GUI-Bench)
 [![Data](https://img.shields.io/badge/🤗%20Dataset-IntentLoc--Grounding--Data-yellow)](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data)
 
@@ -49,7 +50,7 @@ into an agentic framework with a VLM planner, our approach improves success on e
 | Paper | *(coming soon)* |
 | arXiv | *(coming soon)* |
 | Project page | *(coming soon)* |
-| Model weights (IntentLoc-GUI-7B) | *(coming soon)* |
+| **Model:** IntentLoc-GUI-7B | [🤗 fansunqi/IntentLoc-GUI-7B](https://huggingface.co/fansunqi/IntentLoc-GUI-7B) |
 | **Benchmark:** Atypical-GUI-Bench (1,000 samples) | [🤗 fansunqi/Atypical-GUI-Bench](https://huggingface.co/datasets/fansunqi/Atypical-GUI-Bench) |
 | **Training data:** IntentLoc-Grounding-Data (78,853 samples) | [🤗 fansunqi/IntentLoc-Grounding-Data](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data) |
 | GUI-Actor-Data (public grounding corpus, used as well) | [🤗 cckeivnn/GUI-Actor-Data](https://huggingface.co/datasets/cckevinn/GUI-Actor-Data) |
@@ -96,6 +97,8 @@ click point.
 | Inference: threshold 0.3·max, 4-connected components, weighted centroid | `intentloc.inference.select_regions` |
 
 ## Released checkpoint
+
+Download the weights from [🤗 fansunqi/IntentLoc-GUI-7B](https://huggingface.co/fansunqi/IntentLoc-GUI-7B).
 
 | Model | Backbone | Encoder / decoder layers | Training data | ScreenSpot-Pro |
 |---|---|---|---|---|
