@@ -1,18 +1,83 @@
-# IntentLoc: Reframing GUI Grounding as Intent-Level Object Detection
+<div align="center">
 
-IntentLoc is an **intent-level object detection** model for GUI grounding. Instead of generating
-coordinate tokens, it uses a VLM to turn the user instruction into an intent-level **semantic query**,
-lets that query interact with visual features in an encoder–decoder detector, and progressively
-localizes the target with **Crosshair Attention**. The output is a distribution over visual patches,
-read out directly from the decoder's final cross-attention.
+# IntentLoc
 
-This repository contains the training and evaluation code for **IntentLoc-GUI** (built on
-Qwen2.5-VL), together with a released 7B checkpoint.
+**Reframing GUI Grounding as Intent-Level Object Detection**
+
+Official implementation of *IntentLoc: Reframing GUI Grounding as Intent-Level Object Detection*.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB.svg)](https://www.python.org)
+[![PyTorch 2.8](https://img.shields.io/badge/PyTorch-2.8-EE4C2C.svg)](https://pytorch.org)
+[![Benchmark](https://img.shields.io/badge/🤗%20Dataset-Atypical--GUI--Bench-yellow)](https://huggingface.co/datasets/fansunqi/Atypical-GUI-Bench)
+[![Data](https://img.shields.io/badge/🤗%20Dataset-IntentLoc--Grounding--Data-yellow)](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data)
+
+Paper (coming soon) · arXiv (coming soon) · Project page (coming soon)
+
+</div>
 
 <p align="center">
-  <i>screenshot + instruction</i> → Qwen2.5-VL → semantic query <i>q</i><sup>(0)</sup> + visual tokens
-  → encoder → Crosshair Attention decoder (layer-wise crosshairs) → DCAR patch distribution → click point
+  <img src="assets/teaser.png" width="100%">
 </p>
+
+<p align="center">
+  <i><b>Figure 1.</b> <b>(a)</b> LLM-based coordinate prediction suffers from error-prone
+  position-to-coordinate mapping, while <b>(b)</b> detection models provide strong spatial modeling but
+  lack high-level intent understanding. <b>(c)</b> IntentLoc bridges the two paradigms by letting a
+  semantic query interact with visual features, enabling precise and robust grounding.</i>
+</p>
+
+## Abstract
+
+VLM-based GUI agents formulate grounding as coordinate prediction, forcing the model to learn a
+mapping from spatial locations to discrete coordinate tokens without explicit spatial supervision. We
+revisit GUI grounding from a spatial detection perspective and find that existing object detectors
+propose GUI-element-like regions but rarely rank the intended one first — they lack high-level intent
+understanding. We therefore propose **IntentLoc**, an intent-level object detection model that uses
+high-level semantic queries to equip a detector with intent understanding, and introduces **Crosshair
+Attention** to progressively locate small GUI targets. Under the same backbone and training data,
+IntentLoc-GUI outperforms pure coordinate prediction baselines by **10.6 points**, averaged with equal
+weight over four GUI grounding benchmarks and two model sizes. We further introduce
+**Atypical-GUI-Bench**, a manually curated benchmark for evaluating the robustness and generalization
+of GUI grounding models under atypical in-the-wild visual observations. Additionally, when integrated
+into an agentic framework with a VLM planner, our approach improves success on end-to-end GUI tasks.
+
+## Resources
+
+| Resource | Link |
+|---|---|
+| Paper | *(coming soon)* |
+| arXiv | *(coming soon)* |
+| Project page | *(coming soon)* |
+| Model weights (IntentLoc-GUI-7B) | *(coming soon)* |
+| **Benchmark:** Atypical-GUI-Bench (1,000 samples) | [🤗 fansunqi/Atypical-GUI-Bench](https://huggingface.co/datasets/fansunqi/Atypical-GUI-Bench) |
+| **Training data:** IntentLoc-Grounding-Data (78,853 samples) | [🤗 fansunqi/IntentLoc-Grounding-Data](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data) |
+| GUI-Actor-Data (public grounding corpus, used as well) | [🤗 cckeivnn/GUI-Actor-Data](https://huggingface.co/datasets/cckevinn/GUI-Actor-Data) |
+
+## Method
+
+<p align="center">
+  <img src="assets/architecture.png" width="88%">
+</p>
+
+<p align="center">
+  <i><b>Figure 2. Overview of the IntentLoc architecture.</b> <b>Top left:</b> the semantic query and
+  visual features are extracted from the VLM backbone. <b>Bottom left:</b> the encoder aggregates the
+  visual features into a visual memory. <b>Right:</b> the decoder introduces layer-wise crosshairs that
+  guide cross-attention, and the final attention logits are read out directly as a patch
+  distribution.</i>
+</p>
+
+Given a screenshot and an instruction, the VLM encodes the instruction into an intent-level
+**semantic query** (the hidden state of a placeholder token) and produces both raw and contextualized
+visual tokens, which are fused and aggregated into a visual memory by a Transformer encoder. An
+L-layer Crosshair Attention decoder then predicts, at every layer, a 2D **crosshair** that biases
+cross-attention towards the hypothesized region, so the query refines its location coarse-to-fine.
+Every crosshair is directly supervised with the center of the target patch distribution, and the
+final layer's cross-attention logits are combined across heads by **Direct Cross-Attention Readout**
+(DCAR) to produce the output patch distribution. At inference, patches above `0.3 × max` are grouped
+into connected components and the highest-scoring component's weighted centroid is returned as the
+click point.
 
 ## Method in code
 
@@ -34,11 +99,12 @@ Qwen2.5-VL), together with a released 7B checkpoint.
 
 | Model | Backbone | Encoder / decoder layers | Training data | ScreenSpot-Pro |
 |---|---|---|---|---|
-| IntentLoc-GUI-7B | Qwen2.5-VL-7B-Instruct | 4 / 4 | GUI-Actor data (1.25M) + 80K additional grounding data | 58.7 |
+| IntentLoc-GUI-7B | Qwen2.5-VL-7B-Instruct | 4 / 4 | GUI-Actor-Data (1.25M) + IntentLoc-Grounding-Data (78,853) | 58.7 |
 
 > **Note.** The released checkpoint is not identical to the models in the paper. It uses four
 > encoder/decoder layers (main paper setting: three; the 4-layer variant is the "4 Layers" row of the
-> decoder-depth ablation) and an 80K subset of the additional grounding data. Its numbers therefore
+> decoder-depth ablation) and the 78,853 samples released as
+> [IntentLoc-Grounding-Data](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data). Its numbers therefore
 > differ from the paper tables.
 
 Training recipe of the released checkpoint (both stages on 8× H20, DeepSpeed ZeRO-3, bf16):
@@ -47,7 +113,7 @@ Training recipe of the released checkpoint (both stages on 8× H20, DeepSpeed Ze
 |---|---|---|
 | Initialization | Qwen2.5-VL-7B-Instruct | stage 1, step 16000 |
 | Trainable | IntentLoc head + new token embeddings | all parameters |
-| Data | GUI-Actor data × 1 | GUI-Actor data × 1 + additional data × 2 (1.42M samples) |
+| Data | GUI-Actor-Data × 1 | GUI-Actor-Data × 1 + IntentLoc-Grounding-Data × 2 (1.41M samples) |
 | Global batch / epochs | 64 / 1 | 64 / 1 (released: step 20000 of 22113) |
 | Learning rate | 5e-5, cosine, 3% warmup | backbone 5e-6, head 1e-6, crosshair MLPs 5e-5; linear, 10% warmup |
 | Loss | patch + 0.1 · crosshair | 1.0 · LM + 0.5 · patch + 0.1 · crosshair |
@@ -336,6 +402,7 @@ tokens, and the patches intersecting `bbox_gt` form the target patch distributio
 ## Repository structure
 
 ```
+assets/                   teaser and architecture figures used in this README
 src/intentloc/
   modeling_intentloc.py   IntentLoc head + Qwen2.5-VL wrapper (training forward, single-pass `locate`)
   dataset.py              GUI-Actor-format grounding dataset and collator
@@ -356,12 +423,15 @@ tools/convert_legacy_checkpoint.py   convert pre-release checkpoints to this for
 
 ## Citation
 
+The paper and its citation information will be released soon. Until then:
+
 ```bibtex
 @misc{intentloc2026,
-  title  = {Reframing GUI Grounding as Intent-Level Object Detection},
-  author = {Anonymous},
-  year   = {2026},
-  note   = {Under review}
+  title        = {Reframing GUI Grounding as Intent-Level Object Detection},
+  author       = {},
+  year         = {2026},
+  howpublished = {\url{https://github.com/fansunqi/IntentLoc}},
+  note         = {Under review}
 }
 ```
 
