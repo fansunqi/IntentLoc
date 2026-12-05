@@ -98,32 +98,9 @@ click point.
 
 ## Released checkpoint
 
-Download the weights from [🤗 fansunqi/IntentLoc-GUI-7B](https://huggingface.co/fansunqi/IntentLoc-GUI-7B).
-
-| Model | Backbone | Encoder / decoder layers | Training data | ScreenSpot-Pro |
-|---|---|---|---|---|
-| IntentLoc-GUI-7B | Qwen2.5-VL-7B-Instruct | 4 / 4 | GUI-Actor-Data (1.25M) + IntentLoc-Grounding-Data (78,853) | 58.7 |
-
-> **Note.** The released checkpoint is not identical to the models in the paper. It uses four
-> encoder/decoder layers (main paper setting: three; the 4-layer variant is the "4 Layers" row of the
-> decoder-depth ablation) and the 78,853 samples released as
-> [IntentLoc-Grounding-Data](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data). Its numbers therefore
-> differ from the paper tables.
-
-Training recipe of the released checkpoint (both stages on 8× H20, DeepSpeed ZeRO-3, bf16):
-
-| | Stage 1: warm start | Stage 2: joint SFT |
-|---|---|---|
-| Initialization | Qwen2.5-VL-7B-Instruct | stage 1, step 16000 |
-| Trainable | IntentLoc head + new token embeddings | all parameters |
-| Data | GUI-Actor-Data × 1 | GUI-Actor-Data × 1 + IntentLoc-Grounding-Data × 2 (1.41M samples) |
-| Global batch / epochs | 64 / 1 | 64 / 1 (released: step 20000 of 22113) |
-| Learning rate | 5e-5, cosine, 3% warmup | backbone 5e-6, head 1e-6, crosshair MLPs 5e-5; linear, 10% warmup |
-| Loss | patch + 0.1 · crosshair | 1.0 · LM + 0.5 · patch + 0.1 · crosshair |
-
-The crosshair-to-patch loss ratio is 0.2 in both stages, i.e. λ<sub>crosshair</sub> = 0.2 as in the
-paper. In stage 2 a next-token loss on the action text (`pyautogui.click(<placeholder>)`) is also
-applied; it is not needed at inference, where the placeholder is given in the prompt.
+| Model | Backbone | ScreenSpot-Pro | Weights |
+|---|---|---|---|
+| IntentLoc-GUI-7B | Qwen2.5-VL-7B-Instruct | 58.7 | [🤗 fansunqi/IntentLoc-GUI-7B](https://huggingface.co/fansunqi/IntentLoc-GUI-7B) |
 
 ## Installation
 
