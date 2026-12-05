@@ -176,6 +176,15 @@ The recipe is two stages: a warm start that trains only the IntentLoc head (VLM 
 SFT of the whole model with separate learning rates. This section walks through it from an empty
 machine.
 
+**Why two stages.** The split exists to make the comparison with GUI-Actor fair. Stage 1 uses exactly
+the GUI-Actor corpus and the same backbone, so its output is a drop-in counterpart of GUI-Actor's own
+training setup; only stage 2 adds IntentLoc-Grounding-Data (two exposures). This keeps the effect of
+the architecture separate from the effect of extra training data.
+
+The split is a fairness device, not a requirement. IntentLoc also trains in a single joint run over a
+mixture of GUI-Actor-Data and IntentLoc-Grounding-Data — see
+[One-stage alternative](#one-stage-alternative-train-on-the-mixture-directly) at the end of this section.
+
 ### Step 0: requirements
 
 - The environment from [Installation](#installation), plus `unzip`.
@@ -278,6 +287,32 @@ Both scripts accept extra `train.py` arguments, e.g. `--max_steps`, `--save_step
 `--intentloc_num_layers`, `--use_crosshair False` (vanilla cross-attention),
 `--use_dual_visual_fusion False` (raw visual features only), `--crosshair_loss_weight`. Training
 resumes automatically from the latest `checkpoint-*` in `OUTPUT_DIR`.
+
+### One-stage alternative: train on the mixture directly
+
+The two-stage schedule is not required to train IntentLoc. A single joint run over
+GUI-Actor-Data and IntentLoc-Grounding-Data also works, and is simpler: it starts from the base VLM,
+trains every parameter from the first step, and needs no stage-1 checkpoint. Use the same mixture
+config as stage 2 with `--tune_backbone True`:
+
+```bash
+GUI_ACTOR_DATA=/path/to/gui_actor \\
+INTENTLOC_EXTRA_DATA=/path/to/intentloc_grounding \\
+BASE_MODEL=Qwen/Qwen2.5-VL-7B-Instruct \\
+OUTPUT_DIR=checkpoints/intentloc_gui_7b_mixed \\
+bash scripts/train_stage1_warmup.sh \\
+  --data_path configs/data/gui_actor_data_plus_extra.yaml --tune_backbone True
+```
+
+The trade-off is the one described above: the mixture is the cheaper recipe to run, but the result is
+no longer a controlled comparison against GUI-Actor, because the additional data is present from the
+first step. Also note that stage 1's learning rates (5e-5) are tuned for training the head with a
+frozen backbone; for a full-parameter run use stage 2's rates instead, e.g.
+
+```bash
+  --learning_rate 5e-6 --learning_rate_head 1e-6 --learning_rate_crosshair 5e-5 \\
+  --lm_loss_weight 1.0 --patch_loss_weight 0.5 --lr_scheduler_type linear --warmup_ratio 0.1
+```
 
 ### Data format
 
