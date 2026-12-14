@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 export PYTHONPATH="${PWD}/src:${PYTHONPATH:-}"
 export TOKENIZERS_PARALLELISM=false
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+# Offline-friendly: reporting goes to TensorBoard, not Weights & Biases.
+export WANDB_DISABLED="${WANDB_DISABLED:-true}"
 
 BASE_MODEL="${BASE_MODEL:-Qwen/Qwen2.5-VL-7B-Instruct}"
 OUTPUT_DIR="${OUTPUT_DIR:-checkpoints/intentloc_gui_7b_stage1}"

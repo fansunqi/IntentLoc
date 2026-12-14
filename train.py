@@ -23,6 +23,7 @@ from intentloc.constants import (
     PLACEHOLDER_TOKEN,
 )
 from intentloc.dataset import DataCollator, GroundingDataset
+from intentloc.embodied_dataset import EmbodiedREGDataset
 from intentloc.modeling_intentloc import IntentLocForConditionalGeneration
 from intentloc.trainer import IntentLocTrainer
 from intentloc.utils import rank0_print
@@ -42,11 +43,22 @@ class ModelArguments:
     intentloc_num_heads: Optional[int] = field(default=None, metadata={"help": "Attention heads K."})
     use_dual_visual_fusion: Optional[bool] = field(default=None)
     use_crosshair: Optional[bool] = field(default=None, metadata={"help": "False = vanilla cross-attention."})
+    target_distribution: Optional[str] = field(
+        default=None,
+        metadata={"help": "uniform (Eq. 6, GUI) or gaussian (IntentLoc-Embodied)."},
+    )
+    gaussian_sigma: Optional[float] = field(
+        default=None, metadata={"help": "Gaussian target width, in patches."}
+    )
 
 
 @dataclass
 class DataArguments:
     data_path: str = field(metadata={"help": "YAML data mixture (see configs/data) or a single JSON file."})
+    task: str = field(
+        default="gui",
+        metadata={"help": "gui: GUI-Actor-format JSON. reg: Embodied-R1 parquet (natural images)."},
+    )
     min_pixels: int = field(default=3136)
     max_pixels: int = field(default=5720064)
     max_conv_turns: int = field(default=10)
@@ -143,7 +155,8 @@ def train():
     apply_zero_hook_count_patch()
 
     config = transformers.AutoConfig.from_pretrained(model_args.model_name_or_path)
-    for name in ("intentloc_num_layers", "intentloc_num_heads", "use_dual_visual_fusion", "use_crosshair"):
+    for name in ("intentloc_num_layers", "intentloc_num_heads", "use_dual_visual_fusion",
+                 "use_crosshair", "target_distribution", "gaussian_sigma"):
         value = getattr(model_args, name)
         if value is not None:
             setattr(config, name, value)
@@ -181,7 +194,8 @@ def train():
     )
     processor.tokenizer = tokenizer
 
-    train_dataset = GroundingDataset(data_args.data_path, tokenizer, processor, data_args)
+    dataset_cls = EmbodiedREGDataset if data_args.task == "reg" else GroundingDataset
+    train_dataset = dataset_cls(data_args.data_path, tokenizer, processor, data_args)
     trainer = IntentLocTrainer(
         model=model,
         args=training_args,

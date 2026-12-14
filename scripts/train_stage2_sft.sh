@@ -14,6 +14,8 @@ cd "$(dirname "$0")/.."
 export PYTHONPATH="${PWD}/src:${PYTHONPATH:-}"
 export TOKENIZERS_PARALLELISM=false
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+# Offline-friendly: reporting goes to TensorBoard, not Weights & Biases.
+export WANDB_DISABLED="${WANDB_DISABLED:-true}"
 
 STAGE1_CKPT="${STAGE1_CKPT:-checkpoints/intentloc_gui_7b_stage1/checkpoint-16000}"
 OUTPUT_DIR="${OUTPUT_DIR:-checkpoints/intentloc_gui_7b_stage2}"

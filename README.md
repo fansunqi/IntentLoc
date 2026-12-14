@@ -10,6 +10,7 @@ Official implementation of *IntentLoc: Reframing GUI Grounding as Intent-Level O
 [![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB.svg)](https://www.python.org)
 [![PyTorch 2.8](https://img.shields.io/badge/PyTorch-2.8-EE4C2C.svg)](https://pytorch.org)
 [![Model](https://img.shields.io/badge/🤗%20Model-IntentLoc--GUI--7B-blue)](https://huggingface.co/fansunqi/IntentLoc-GUI-7B)
+[![Model](https://img.shields.io/badge/🤗%20Model-IntentLoc--Embodied--3B-blue)](https://huggingface.co/fansunqi/IntentLoc-Embodied-3B)
 [![Benchmark](https://img.shields.io/badge/🤗%20Dataset-Atypical--GUI--Bench-yellow)](https://huggingface.co/datasets/fansunqi/Atypical-GUI-Bench)
 [![Data](https://img.shields.io/badge/🤗%20Dataset-IntentLoc--Grounding--Data-yellow)](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data)
 
@@ -51,9 +52,12 @@ into an agentic framework with a VLM planner, our approach improves success on e
 | arXiv | *(coming soon)* |
 | Project page | *(coming soon)* |
 | **Model:** IntentLoc-GUI-7B | [🤗 fansunqi/IntentLoc-GUI-7B](https://huggingface.co/fansunqi/IntentLoc-GUI-7B) |
+| **Model:** IntentLoc-Embodied-3B | [🤗 fansunqi/IntentLoc-Embodied-3B](https://huggingface.co/fansunqi/IntentLoc-Embodied-3B) |
 | **Benchmark:** Atypical-GUI-Bench (1,000 samples) | [🤗 fansunqi/Atypical-GUI-Bench](https://huggingface.co/datasets/fansunqi/Atypical-GUI-Bench) |
 | **Training data:** IntentLoc-Grounding-Data (78,853 samples) | [🤗 fansunqi/IntentLoc-Grounding-Data](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data) |
 | GUI-Actor-Data (public grounding corpus, used as well) | [🤗 cckeivnn/GUI-Actor-Data](https://huggingface.co/datasets/cckevinn/GUI-Actor-Data) |
+| **Benchmark:** RoboRefIt 2K test split (pointing) | [🤗 IffYuan/Roborefit](https://huggingface.co/datasets/IffYuan/Roborefit) |
+| **Training data:** RoboRefIt 35K (pointing) | [🤗 IffYuan/Embodied-R1-Dataset](https://huggingface.co/datasets/IffYuan/Embodied-R1-Dataset) |
 
 ## Method
 
@@ -98,9 +102,10 @@ click point.
 
 ## Released checkpoint
 
-| Model | Backbone | ScreenSpot-Pro | Weights |
+| Model | Backbone | Benchmark | Weights |
 |---|---|---|---|
-| IntentLoc-GUI-7B | Qwen2.5-VL-7B-Instruct | 58.7 | [🤗 fansunqi/IntentLoc-GUI-7B](https://huggingface.co/fansunqi/IntentLoc-GUI-7B) |
+| IntentLoc-GUI-7B | Qwen2.5-VL-7B-Instruct | ScreenSpot-Pro 58.7 | [🤗 fansunqi/IntentLoc-GUI-7B](https://huggingface.co/fansunqi/IntentLoc-GUI-7B) |
+| IntentLoc-Embodied-3B | Qwen2.5-VL-3B-Instruct | RoboRefIt 88.4 | [🤗 fansunqi/IntentLoc-Embodied-3B](https://huggingface.co/fansunqi/IntentLoc-Embodied-3B) |
 
 ## Installation
 
@@ -379,6 +384,96 @@ Both sources end up in the [GUI-Actor](https://github.com/microsoft/GUI-Actor) J
 Coordinates and boxes are normalized to [0, 1]. Click coordinates are replaced by the placeholder
 tokens, and the patches intersecting `bbox_gt` form the target patch distribution.
 
+## IntentLoc-Embodied: natural-image pointing
+
+The same architecture applies beyond GUI screenshots. **IntentLoc-Embodied-3B** is trained on the
+RoboRefIt referring-expression grounding corpus of cluttered indoor scenes, where a model must click
+the object a phrase refers to rather than a UI element. It reaches **88.4%** point-in-region accuracy
+on the official RoboRefIt 2K test split.
+
+| | |
+|---|---|
+| Backbone | Qwen2.5-VL-3B-Instruct |
+| Weight | [🤗 fansunqi/IntentLoc-Embodied-3B](https://huggingface.co/fansunqi/IntentLoc-Embodied-3B) |
+| Training data | RoboRefIt train split, 35,000 referring expressions |
+| Target | Gaussian patch distribution (σ = 1.5 patches) instead of the uniform box target of Eq. (6) |
+| RoboRefIt 2K | 88.4 (1768/2000) |
+
+The Gaussian target is the difference from the GUI recipe: it is what makes the same architecture work
+for natural images, where targets are small and often curved rather than rectangular. Both targets are
+supported (`--target_distribution uniform|gaussian`), and the uniform variant is a useful ablation.
+
+### Step 0: requirements
+
+Same environment as the GUI part, and roughly 16 GB of disk for the training split.
+
+### Step 1: download the data
+
+```bash
+bash scripts/prepare_embodied_data.sh
+```
+
+Three steps, all idempotent:
+
+1. **RoboRefIt 2K test split** (the benchmark) from
+   [IffYuan/Roborefit](https://huggingface.co/datasets/IffYuan/Roborefit) into
+   `data/embodied/roborefit/data/`. Two parquet shards of 1,000 samples each.
+2. **RoboRefIt 35K training split** from
+   [IffYuan/Embodied-R1-Dataset](https://huggingface.co/datasets/IffYuan/Embodied-R1-Dataset) into
+   `data/embodied/train/roborefit/`.
+3. **Verify**: checks that both test shards have 1,000 rows and the training split has 35,000.
+
+Flags: `--benchmark-only` (skip the 15 GB training split), `--check` (verify an existing layout),
+`EMBODIED_ROOT=<dir>` to put everything elsewhere.
+
+Two things to watch out for:
+
+- The benchmark lives under `data/` inside the HF repo, so the files are
+  `<root>/data/test-00000-of-00002.parquet` and `...-00001-...`. Passing only one of them, or the 1K
+  `test.parquet` that ships inside the training-data release, silently changes the sample count.
+- Do not resize the screenshots. Unlike the GUI benchmarks there is no 3200×1800 pre-resize; images
+  go in at native resolution, bounded by the processor's `max_pixels`.
+
+### Step 2: point the training at the data
+
+```bash
+export EMBODIED_DATA=$PWD/data/embodied/train/roborefit
+```
+
+`configs/data/roborefit_35k.yaml` expands this variable. By default it lists the single 35K shard.
+
+### Step 3: stage 1, warm start (VLM frozen)
+
+```bash
+BASE_MODEL=Qwen/Qwen2.5-VL-3B-Instruct \
+OUTPUT_DIR=checkpoints/intentloc_embodied_3b_stage1 \
+NUM_GPUS=2 bash scripts/train_embodied_stage1.sh
+```
+
+One epoch over the 35K training split (2,188 optimizer steps at batch 16), about 40 minutes on 2× H20.
+
+### Step 4: stage 2, joint SFT with the Gaussian target
+
+```bash
+STAGE1_CKPT=checkpoints/intentloc_embodied_3b_stage1/checkpoint-2188 \
+TARGET_DISTRIBUTION=gaussian \
+OUTPUT_DIR=checkpoints/intentloc_embodied_3b_stage2 \
+NUM_GPUS=2 bash scripts/train_embodied_stage2.sh
+```
+
+One epoch (2,188 steps), about 85 minutes on 2× H20. This produces the released checkpoint. Use
+`TARGET_DISTRIBUTION=uniform` for the ablation.
+
+### Step 5: evaluate
+
+```bash
+bash scripts/eval_roborefit.sh checkpoints/intentloc_embodied_3b_stage2 data/embodied/roborefit 0
+```
+
+A prediction counts as correct when the predicted point falls inside the target region, following the
+Embodied-R1 protocol. The script prints accuracy and writes per-sample predictions, boxes and
+crosshairs to `results/roborefit/<run>/predictions.json`.
+
 ## Repository structure
 
 ```
@@ -386,15 +481,20 @@ assets/                   teaser and architecture figures used in this README
 src/intentloc/
   modeling_intentloc.py   IntentLoc head + Qwen2.5-VL wrapper (training forward, single-pass `locate`)
   dataset.py              GUI-Actor-format grounding dataset and collator
+  embodied_dataset.py     RoboRefIt / Embodied-R1 parquet REG dataset
   trainer.py              HF Trainer: per-module learning rates, length-grouped sampling, loss logging
   inference.py            prompt construction and patch distribution -> click point
   deepspeed_patch.py      speed fix for DeepSpeed>=0.18 ZeRO hook accounting
 train.py                  training entry point (both stages)
-eval/screenspot_pro.py    ScreenSpot-Pro evaluation
+eval/screenspot_pro.py    ScreenSpot-Pro evaluation (GUI)
+eval/roborefit.py         RoboRefIt evaluation (natural images)
 configs/                  data mixtures and DeepSpeed config
 scripts/
   prepare_data.sh         download GUI-Actor-Data + IntentLoc-Grounding-Data, extract, convert, verify
+  prepare_embodied_data.sh  download the RoboRefIt benchmark + 35K training split, verify
   to_gui_actor_format.py  parquet -> images + GUI-Actor-format training JSON
+  train_embodied_stage{1,2}.sh  IntentLoc-Embodied launchers
+  eval_roborefit.sh       RoboRefIt evaluation launcher
   train_stage1_warmup.sh  stage-1 launcher
   train_stage2_sft.sh     stage-2 launcher
   eval_screenspot_pro.sh  evaluation launcher

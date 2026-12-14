@@ -100,6 +100,34 @@ def test_select_regions():
     assert abs(y - 1.5 / 4) < 1e-6 and 1.5 / 5 < x < 2.5 / 5
 
 
+
+
+def test_gaussian_target_distribution():
+    from intentloc.modeling_intentloc import gaussian_patch_distribution
+
+    n_h, n_w = 4, 5
+    centers = patch_centers_for_grid(n_h, n_w, "cpu", torch.float32).unsqueeze(0)
+    point = torch.tensor([[[(1 + 0.5) / n_w, (2 + 0.5) / n_h]]])  # center of patch (row 2, col 1)
+    target = gaussian_patch_distribution(point, centers, [(n_h, n_w)], sigma=1.0)
+    assert target.shape == (1, 1, n_h * n_w)
+    assert torch.allclose(target.sum(-1), torch.ones(1, 1))
+    assert int(target.argmax()) == 2 * n_w + 1          # peak on the annotated patch
+    # A larger sigma spreads the mass out.
+    wide = gaussian_patch_distribution(point, centers, [(n_h, n_w)], sigma=4.0)
+    assert wide.max() < target.max()
+
+
+def test_head_with_gaussian_target():
+    head = _tiny_head(target_distribution="gaussian", gaussian_sigma=1.0)
+    inputs = _inputs()
+    inputs["points"] = torch.tensor([[[0.3, 0.6]], [[0.7, 0.2]]])
+    inputs["grid_sizes"] = [(4, 5), (4, 5)]
+    out = head(**inputs)
+    assert torch.isfinite(out.patch_loss) and torch.isfinite(out.crosshair_loss)
+    (out.patch_loss + 0.2 * out.crosshair_loss).backward()
+    assert not [n for n, p in head.named_parameters() if p.grad is None]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

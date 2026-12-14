@@ -44,6 +44,8 @@ _CONFIG_FIELDS = {
     "use_dual_visual_fusion": ("use_dual_visual", True),
     "use_crosshair": ("use_spatial_query", True),
     "crosshair_loss_weight": ("spatial_ref_loss_weight", 0.1),
+    "target_distribution": (None, "uniform"),
+    "gaussian_sigma": (None, 1.5),
     "placeholder_token_id": ("pointer_pad_token_id", None),
     "placeholder_start_token_id": ("pointer_start_token_id", None),
     "placeholder_end_token_id": ("pointer_end_token_id", None),
@@ -59,11 +61,11 @@ def resolve_intentloc_config(config) -> None:
     """Fill IntentLoc fields in-place, translating pre-release field names."""
     for name, (legacy_name, default) in _CONFIG_FIELDS.items():
         value = getattr(config, name, None)
-        legacy_value = getattr(config, legacy_name, None)
+        legacy_value = getattr(config, legacy_name, None) if legacy_name else None
         if value is None:
             value = legacy_value if legacy_value is not None else default
         setattr(config, name, value)
-        if hasattr(config, legacy_name):
+        if legacy_name and hasattr(config, legacy_name):
             delattr(config, legacy_name)
     for legacy_name in _LEGACY_ONLY_CONFIG_FIELDS:
         if hasattr(config, legacy_name):
@@ -371,6 +373,35 @@ def target_patch_distribution(patch_labels: torch.Tensor) -> Tuple[torch.Tensor,
     return labels / (mass + 1e-8), mass.squeeze(-1)
 
 
+def gaussian_patch_distribution(
+    points: torch.Tensor,
+    patch_centers: torch.Tensor,
+    grid_sizes: List[Tuple[int, int]],
+    sigma: float,
+) -> torch.Tensor:
+    """Isotropic Gaussian target centered on each annotated point.
+
+    Used by IntentLoc-Embodied in place of the uniform target of Eq. (6).
+    The distance is measured in patch units, so ``sigma`` is a number of
+    patches and is independent of the image resolution.
+
+    Args:
+        points: ``[B, Q, 2]`` normalized (x, y) targets.
+        patch_centers: ``[B, N, 2]`` normalized patch centers.
+        grid_sizes: per-sample ``(n_height, n_width)``.
+    Returns:
+        ``[B, Q, N]`` distribution, normalized over patches.
+    """
+    batch = points.shape[0]
+    scale = points.new_tensor(
+        [[grid_sizes[i][1], grid_sizes[i][0]] for i in range(batch)]
+    ).unsqueeze(1)                                        # [B, 1, 2], (width, height) in patches
+    dx = (patch_centers[..., 0].unsqueeze(1) - points[..., 0:1]) * scale[..., 0:1]
+    dy = (patch_centers[..., 1].unsqueeze(1) - points[..., 1:2]) * scale[..., 1:2]
+    logits = -(dx.square() + dy.square()) / (2.0 * max(sigma, 1e-3) ** 2)
+    return F.softmax(logits.float(), dim=-1)
+
+
 def patch_kl_loss(
     patch_logits: torch.Tensor,
     target: torch.Tensor,
@@ -462,11 +493,19 @@ class IntentLocHead(nn.Module):
         dropout: float = 0.1,
         use_dual_visual_fusion: bool = True,
         use_crosshair: bool = True,
+        target_distribution: str = "uniform",
+        gaussian_sigma: float = 1.5,
     ):
         super().__init__()
         ffn_dim = ffn_dim or d_model
         self.num_layers = num_layers
         self.use_crosshair = use_crosshair
+        if target_distribution not in {"uniform", "gaussian"}:
+            raise ValueError(
+                f"target_distribution must be uniform or gaussian, got {target_distribution}"
+            )
+        self.target_distribution = target_distribution
+        self.gaussian_sigma = gaussian_sigma
         self.fusion_gate = DualVisualFusion() if use_dual_visual_fusion else None
         self.encoder = VisualMemoryEncoder(d_model, num_layers, num_heads, ffn_dim, dropout)
         self.decoder = CrosshairAttentionDecoder(d_model, num_layers, num_heads, ffn_dim, dropout, use_crosshair)
@@ -486,6 +525,8 @@ class IntentLocHead(nn.Module):
         query_padding_mask: Optional[torch.Tensor] = None,
         patch_labels: Optional[torch.Tensor] = None,
         sample_mask: Optional[torch.Tensor] = None,
+        points: Optional[torch.Tensor] = None,
+        grid_sizes: Optional[List[Tuple[int, int]]] = None,
     ) -> IntentLocHeadOutput:
         """
         Args:
@@ -512,7 +553,19 @@ class IntentLocHead(nn.Module):
             crosshairs=crosshairs,
         )
         if patch_labels is not None:
-            target, mass = target_patch_distribution(patch_labels)
+            if self.target_distribution == "gaussian":
+                if points is None or grid_sizes is None:
+                    raise ValueError("The Gaussian target needs points and grid_sizes.")
+                target = gaussian_patch_distribution(
+                    points, patch_centers, grid_sizes, self.gaussian_sigma
+                )
+                if visual_padding_mask is not None:
+                    target = target.masked_fill(visual_padding_mask.unsqueeze(1), 0.0)
+                    target = target / target.sum(dim=-1, keepdim=True).clamp_min(1e-8)
+                # Mass marks which queries carry a real target, as for the uniform case.
+                mass = patch_labels.float().sum(dim=-1)
+            else:
+                target, mass = target_patch_distribution(patch_labels)
             out.patch_loss = patch_kl_loss(
                 patch_logits, target, visual_padding_mask, query_padding_mask, sample_mask
             )
@@ -582,6 +635,8 @@ class IntentLocForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
             dropout=config.intentloc_dropout,
             use_dual_visual_fusion=config.use_dual_visual_fusion,
             use_crosshair=config.use_crosshair,
+            target_distribution=config.target_distribution,
+            gaussian_sigma=config.gaussian_sigma,
         )
         self.lm_loss_weight = 0.0
         self.patch_loss_weight = 1.0
@@ -647,7 +702,8 @@ class IntentLocForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
             sizes.append((int(h) // merge, int(w) // merge))
         return sizes
 
-    def _gather_head_inputs(self, input_ids, inputs_embeds, hidden_states, image_grid_thw, patch_labels=None):
+    def _gather_head_inputs(self, input_ids, inputs_embeds, hidden_states, image_grid_thw,
+                            patch_labels=None, points=None):
         """Collect per-sample raw/contextual visual tokens, queries and labels, then pad."""
         batch_size = input_ids.shape[0]
         grids = self._grid_sizes(image_grid_thw)
@@ -694,6 +750,7 @@ class IntentLocForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
         query_pad = raws[0].new_zeros(batch_size, max_q, d)
         center_pad = raws[0].new_zeros(batch_size, max_v, 2)
         label_pad = raws[0].new_zeros(batch_size, max_q, max_v) if patch_labels is not None else None
+        point_pad = raws[0].new_zeros(batch_size, max_q, 2) if points is not None else None
         visual_padding = torch.ones(batch_size, max_v, device=device, dtype=torch.bool)
         query_padding = torch.ones(batch_size, max_q, device=device, dtype=torch.bool)
         for i in range(batch_size):
@@ -704,6 +761,9 @@ class IntentLocForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
             center_pad[i, : n_vis[i]] = centers[i]
             if label_pad is not None:
                 label_pad[i, : n_q[i], : n_vis[i]] = labels[i]
+            if point_pad is not None:
+                sample_points = points[i].to(point_pad.device, point_pad.dtype)
+                point_pad[i, : min(n_q[i], sample_points.shape[0])] = sample_points[: n_q[i]]
             visual_padding[i, : n_vis[i]] = False
             query_padding[i, : n_q[i]] = False
         sample_mask = torch.tensor(has_target, device=device, dtype=dtype)
@@ -716,6 +776,8 @@ class IntentLocForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
             query_padding_mask=query_padding,
             patch_labels=label_pad,
             sample_mask=sample_mask,
+            points=point_pad,
+            grid_sizes=grids,
         ), n_vis, n_q, grids
 
     # -- training forward ----------------------------------------------------
@@ -728,6 +790,7 @@ class IntentLocForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
         pixel_values: Optional[torch.Tensor] = None,
         image_grid_thw: Optional[torch.LongTensor] = None,
         patch_labels: Optional[List[torch.Tensor]] = None,
+        points: Optional[List[torch.Tensor]] = None,
     ):
         """Training forward. ``labels`` drive the (optional) LM loss on the action text;
         ``patch_labels`` (one ``[Q_i, N_i]`` tensor per sample) drive the IntentLoc losses."""
@@ -755,7 +818,7 @@ class IntentLocForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
         patch_probs = None
         if patch_labels is not None:
             head_inputs, n_vis, n_q, _ = self._gather_head_inputs(
-                input_ids, inputs_embeds, hidden_states, image_grid_thw, patch_labels
+                input_ids, inputs_embeds, hidden_states, image_grid_thw, patch_labels, points
             )
             head_out = self.intentloc_head(**head_inputs)
             patch_loss, xhair_loss = head_out.patch_loss, head_out.crosshair_loss
@@ -813,6 +876,8 @@ class IntentLocForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
                 head_inputs[key] = head_inputs[key].to(head_dtype)
         head_inputs.pop("patch_labels")
         head_inputs.pop("sample_mask")
+        head_inputs.pop("points", None)
+        head_inputs.pop("grid_sizes", None)
         # No padding with batch size 1.
         head_inputs["visual_padding_mask"] = None
         head_inputs["query_padding_mask"] = None
