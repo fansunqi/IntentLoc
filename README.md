@@ -9,13 +9,14 @@ Official implementation of *IntentLoc: Reframing GUI Grounding as Intent-Level O
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB.svg)](https://www.python.org)
 [![PyTorch 2.8](https://img.shields.io/badge/PyTorch-2.8-EE4C2C.svg)](https://pytorch.org)
+[![Paper](https://img.shields.io/badge/Paper-PDF-B31B1B.svg)](assets/IntentLoc_paper.pdf)
 [![Project Page](https://img.shields.io/badge/Project-Page-4B9CD3.svg)](https://intentloc.vercel.app/)
 [![Model](https://img.shields.io/badge/🤗%20Model-IntentLoc--GUI--7B-blue)](https://huggingface.co/fansunqi/IntentLoc-GUI-7B)
 [![Model](https://img.shields.io/badge/🤗%20Model-IntentLoc--Embodied--3B-blue)](https://huggingface.co/fansunqi/IntentLoc-Embodied-3B)
 [![Benchmark](https://img.shields.io/badge/🤗%20Dataset-Atypical--GUI--Bench-yellow)](https://huggingface.co/datasets/fansunqi/Atypical-GUI-Bench)
 [![Data](https://img.shields.io/badge/🤗%20Dataset-IntentLoc--Grounding--Data-yellow)](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data)
 
-Paper (coming soon) · arXiv (coming soon) · [Project page](https://intentloc.vercel.app/)
+[Paper](assets/IntentLoc_paper.pdf) · arXiv (coming soon) · [Project page](https://intentloc.vercel.app/)
 
 </div>
 
@@ -49,7 +50,7 @@ into an agentic framework with a VLM planner, our approach improves success on e
 
 | Resource | Link |
 |---|---|
-| Paper | *(coming soon)* |
+| Paper | [assets/IntentLoc_paper.pdf](assets/IntentLoc_paper.pdf) |
 | arXiv | *(coming soon)* |
 | Project page | [intentloc.vercel.app](https://intentloc.vercel.app/) |
 | **Model:** IntentLoc-GUI-7B | [🤗 fansunqi/IntentLoc-GUI-7B](https://huggingface.co/fansunqi/IntentLoc-GUI-7B) |
