@@ -6,6 +6,7 @@
 
 Official implementation of *IntentLoc: Reframing GUI Grounding as Intent-Level Object Detection*.
 
+[![Hugging Face Daily Papers](https://img.shields.io/badge/🤗%20Daily%20Papers-2612.32063-yellow)](https://huggingface.co/papers/2612.32063)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10](https://img.shields.io/badge/Python-3.10-3776AB.svg)](https://www.python.org)
 [![PyTorch 2.8](https://img.shields.io/badge/PyTorch-2.8-EE4C2C.svg)](https://pytorch.org)
@@ -17,7 +18,7 @@ Official implementation of *IntentLoc: Reframing GUI Grounding as Intent-Level O
 [![Benchmark](https://img.shields.io/badge/🤗%20Dataset-Atypical--GUI--Bench-yellow)](https://huggingface.co/datasets/fansunqi/Atypical-GUI-Bench)
 [![Data](https://img.shields.io/badge/🤗%20Dataset-IntentLoc--Grounding--Data-yellow)](https://huggingface.co/datasets/fansunqi/IntentLoc-Grounding-Data)
 
-[Paper](assets/IntentLoc_paper.pdf) · [arXiv](https://arxiv.org/abs/2612.32063) · [Project page](https://intentloc.vercel.app/)
+[Paper](assets/IntentLoc_paper.pdf) · [arXiv](https://arxiv.org/abs/2612.32063) · [HF Daily Papers](https://huggingface.co/papers/2612.32063) · [Project page](https://intentloc.vercel.app/)
 
 </div>
 
